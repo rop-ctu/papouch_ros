@@ -1,8 +1,14 @@
 from typing import Optional
 import argparse
-from rclpy.node import Node
+import asyncio
 import sys
-from papouch import Quido, QuidoError
+from threading import Thread
+
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from papouch import QuidoError
+from papouch.quido_async import QuidoETH, QuidoUSB
+from papouch_ros_idl.msg import ReadIO
 from papouch_ros_idl.srv import WriteIO
 from . import node_utils as utils
 
@@ -17,8 +23,8 @@ class QuidoNode(Node):
                  ):
         super().__init__(DEFAULT_NODE_NAME)
 
-        # initialize quido class
-        self.quido = Quido()
+        self.quido = None
+        self._loop = None
         if usb is not None:
             if eth is not None:
                 self.get_logger().error(
@@ -26,17 +32,73 @@ class QuidoNode(Node):
                 sys.exit(1)
 
             self.get_logger().info(f"Connecting to Quido USB on {usb}")
-            self.quido.connect_usb(usb)
+            self.quido = QuidoUSB(usb)
 
         elif eth is not None:
             self.get_logger().info(f"Connecting to Quido ETH on {eth}")
-            self.quido.connect_tcp(eth)
+            self.quido = QuidoETH(eth)
         else:
             self.get_logger().info(
                 "Neither --usb nor --eth is given, running in dummy mode")
-            self.quido = None
 
-        self.srv = utils.service_server(self, WriteIO, 'io', self.write_io_cb)
+        try:
+            self.inputs_pub = self.create_publisher(
+                ReadIO, '~/inputs',
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            if self.quido is not None:
+                self._input_received = False
+                self._loop = asyncio.new_event_loop()
+                # ROS service callbacks can wait without blocking the transport reader.
+                self._worker = Thread(target=self._loop.run_forever)
+                self._worker.start()
+                self._submit(self._start_inputs())
+            self.srv = utils.service_server(self, WriteIO, 'io', self.write_io_cb)
+        except BaseException:
+            self.destroy_node()
+            raise
+
+    def _submit(self, coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, self._loop).result()
+
+    async def _start_inputs(self):
+        await self.quido.connect()
+        info = await self.quido.get_info()
+        if info is None:
+            raise QuidoError('Unable to discover Quido input channels')
+        if not info.inputs:
+            return
+
+        self.quido.set_input_change_cb(self._publish_inputs)
+        if not await self.quido.set_change_reporting(True):
+            raise QuidoError('Unable to enable Quido input notifications')
+
+        states = [await self.quido.get_input(n) for n in range(1, info.inputs + 1)]
+        # A device snapshot takes precedence over the sequential startup reads.
+        if not self._input_received:
+            await self._publish_inputs(states)
+
+    async def _publish_inputs(self, states):
+        self.inputs_pub.publish(ReadIO(channel=list(range(1, len(states) + 1)),
+                                       state=states))
+        self._input_received = True
+
+    async def _write_outputs(self, channels, states):
+        for channel, state in zip(channels, states):
+            if not await self.quido.set_output(channel, state):
+                raise QuidoError(f'Quido rejected output write for channel {channel}')
+
+    def destroy_node(self):
+        try:
+            if self._loop is not None:
+                try:
+                    self._submit(self.quido.close())
+                finally:
+                    self._loop.call_soon_threadsafe(self._loop.stop)
+                    self._worker.join()
+                    self._loop.close()
+                    self._loop = None
+        finally:
+            super().destroy_node()
 
     def write_io_cb(self, req: WriteIO.Request, response: WriteIO.Response
                     ) -> WriteIO.Response:
@@ -49,8 +111,7 @@ class QuidoNode(Node):
             return response
 
         try:
-            for i, s in zip(req.channel, req.state):
-                self.quido.set_output(i, s)
+            self._submit(self._write_outputs(req.channel, req.state))
 
         except QuidoError as e:
             self.get_logger().error(e.__str__())

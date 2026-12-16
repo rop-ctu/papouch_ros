@@ -34,6 +34,14 @@ ros2 run papouch_ros quido_node --usb /dev/ttyACM0
 ros2 run papouch_ros quido_node --eth 192.168.100.23
 ```
 
+With USB or Ethernet hardware, the node publishes a startup input snapshot and
+then full snapshots on device notifications to `~/inputs` (`/quido/inputs` by
+default). `papouch_ros_idl/msg/ReadIO` pairs 1-based `channel` numbers with
+boolean `state` values. Subscribe with transient-local durability to receive
+the last snapshot immediately. This is the last reported state, not a connection
+health check. Without hardware, the node still logs output writes but does not
+publish input samples.
+
 Or a launch files can be used (or imported into a complex launch system). 
 
 ``` shell

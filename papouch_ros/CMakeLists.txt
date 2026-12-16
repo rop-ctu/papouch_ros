@@ -13,4 +13,10 @@ generate_parameter_module(
 ament_python_install_package(${PROJECT_NAME} SCRIPTS_DESTINATION
                              lib/${PROJECT_NAME})
 ament_python_install_package(papouch PACKAGE_DIR ../papouch/papouch/)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_quido_node test/test_quido_node.py)
+endif()
+
 ament_auto_package(INSTALL_TO_SHARE config launch)

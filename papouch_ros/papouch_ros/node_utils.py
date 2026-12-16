@@ -58,7 +58,7 @@ def init_spin_node(args, node_class: type,
     finally:
         if node is not None:
             node.destroy_node()
-        if rclpy.ok:
+        if rclpy.ok():
             rclpy.shutdown()
 
 

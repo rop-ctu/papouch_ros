@@ -28,7 +28,9 @@
   <!-- Dependencies for the papouch packages -->
   <exec_depend>python3-requests</exec_depend>
   <exec_depend>python3-serial</exec_depend>
-  <exec_depend>papouch_ros_idl</exec_depend>
+  <exec_depend>python3-serial-asyncio</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
