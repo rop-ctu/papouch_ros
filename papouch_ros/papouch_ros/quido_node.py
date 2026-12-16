@@ -79,7 +79,7 @@ class QuidoNode(Node):
 
     async def _publish_inputs(self, states):
         self.inputs_pub.publish(ReadIO(channel=list(range(1, len(states) + 1)),
-                                       state=states))
+                                       state=[int(state) for state in states]))
         self._input_received = True
 
     async def _write_outputs(self, channels, states):

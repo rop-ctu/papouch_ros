@@ -27,12 +27,12 @@ class TestQuidoNode(unittest.TestCase):
             client.set_change_reporting.assert_awaited_once_with(True)
             message = publisher.publish.call_args.args[0]
             self.assertEqual(list(message.channel), [1, 2])
-            self.assertEqual(list(message.state), [False, True])
+            self.assertEqual(list(message.state), [0, 1])
 
             callback = client.set_input_change_cb.call_args.args[0]
             node._submit(callback([True, False]))
             self.assertEqual(list(publisher.publish.call_args.args[0].state),
-                             [True, False])
+                             [1, 0])
 
             request = WriteIO.Request(channel=[1], state=[1])
             self.assertTrue(node.write_io_cb(request, WriteIO.Response()).retval)
