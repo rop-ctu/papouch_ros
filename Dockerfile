@@ -17,5 +17,6 @@ RUN apt-get update \
     && colcon build --packages-up-to papouch_ros --cmake-args -DBUILD_TESTING=OFF \
     && rm -rf build log src
 
-ENTRYPOINT ["/ros_entrypoint.sh", "bash", "-c", "source /ws/install/local_setup.bash && exec ros2 run papouch_ros quido_node \"$@\"", "--"]
+# Run the node directly so it receives Ctrl-C instead of the ros2 run wrapper.
+ENTRYPOINT ["/ros_entrypoint.sh", "bash", "-c", "source /ws/install/local_setup.bash && exec /ws/install/papouch_ros/lib/papouch_ros/quido_node \"$@\"", "--"]
 CMD []
