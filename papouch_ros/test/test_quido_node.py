@@ -1,8 +1,9 @@
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import rclpy
+from std_msgs.msg import Bool
 
 from papouch_ros.quido_node import QuidoNode
 from papouch_ros_idl.srv import WriteIO
@@ -25,14 +26,16 @@ class TestQuidoNode(unittest.TestCase):
             node = QuidoNode(eth='test')
         try:
             client.set_change_reporting.assert_awaited_once_with(True)
-            message = publisher.publish.call_args.args[0]
-            self.assertEqual(list(message.channel), [1, 2])
-            self.assertEqual(list(message.state), [0, 1])
+            publisher.publish.assert_not_called()
 
             callback = client.set_input_change_cb.call_args.args[0]
+            node._submit(callback([False, True]))
+            publisher.publish.assert_not_called()
             node._submit(callback([True, False]))
-            self.assertEqual(list(publisher.publish.call_args.args[0].state),
-                             [1, 0])
+            publisher.publish.assert_called_once()
+            message = publisher.publish.call_args.args[0]
+            self.assertEqual(list(message.channel), [1, 2])
+            self.assertEqual(list(message.state), [1, 0])
 
             request = WriteIO.Request(channel=[1], state=[1])
             self.assertTrue(node.write_io_cb(request, WriteIO.Response()).retval)
@@ -41,3 +44,34 @@ class TestQuidoNode(unittest.TestCase):
         finally:
             node.destroy_node()
         client.close.assert_awaited_once()
+
+    def test_split_inputs_publish_only_changes(self):
+        rclpy.init()
+        self.addCleanup(rclpy.shutdown)
+        client = Mock(
+            connect=AsyncMock(), close=AsyncMock(),
+            get_info=AsyncMock(return_value=SimpleNamespace(inputs=2)),
+            get_input=AsyncMock(side_effect=[False, True]),
+            set_change_reporting=AsyncMock(return_value=True),
+        )
+        aggregate, first, second = Mock(), Mock(), Mock()
+        with patch('papouch_ros.quido_node.QuidoETH', return_value=client), \
+             patch.object(QuidoNode, 'create_publisher',
+                          side_effect=[aggregate, first, second]) as create:
+            node = QuidoNode(eth='test', split_inputs=True)
+        self.addCleanup(node.destroy_node)
+
+        self.assertEqual(client.get_input.await_args_list, [call(1), call(2)])
+        self.assertEqual([c.args[:2] for c in create.call_args_list[1:]],
+                         [(Bool, '~/input_01'), (Bool, '~/input_02')])
+        aggregate.publish.assert_not_called()
+        first.publish.assert_not_called()
+        second.publish.assert_not_called()
+
+        callback = client.set_input_change_cb.call_args.args[0]
+        node._submit(callback([True, True]))
+        node._submit(callback([True, True]))
+        first.publish.assert_called_once_with(Bool(data=True))
+        second.publish.assert_not_called()
+        aggregate.publish.assert_called_once()
+        self.assertEqual(list(aggregate.publish.call_args.args[0].state), [1, 1])

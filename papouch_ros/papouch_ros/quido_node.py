@@ -5,7 +5,7 @@ import sys
 from threading import Thread
 
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
 from papouch import QuidoError
 from papouch.quido_async import QuidoETH, QuidoUSB
 from papouch_ros_idl.msg import ReadIO
@@ -20,6 +20,7 @@ class QuidoNode(Node):
     def __init__(self,
                  usb: Optional[str] = None,
                  eth: Optional[str] = None,
+                 split_inputs: bool = False,
                  ):
         super().__init__(DEFAULT_NODE_NAME)
 
@@ -42,11 +43,11 @@ class QuidoNode(Node):
                 "Neither --usb nor --eth is given, running in dummy mode")
 
         try:
-            self.inputs_pub = self.create_publisher(
-                ReadIO, '~/inputs',
-                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.inputs_pub = self.create_publisher(ReadIO, '~/inputs', 1)
+            self._split_inputs = split_inputs
+            self._input_publishers = []
+            self._last_inputs = None
             if self.quido is not None:
-                self._input_received = False
                 self._loop = asyncio.new_event_loop()
                 # ROS service callbacks can wait without blocking the transport reader.
                 self._worker = Thread(target=self._loop.run_forever)
@@ -68,19 +69,37 @@ class QuidoNode(Node):
         if not info.inputs:
             return
 
+        self._input_count = info.inputs
+        if self._split_inputs:
+            self._input_publishers = [
+                self.create_publisher(Bool, f'~/input_{n:02d}', 1)
+                for n in range(1, info.inputs + 1)
+            ]
+
         self.quido.set_input_change_cb(self._publish_inputs)
         if not await self.quido.set_change_reporting(True):
             raise QuidoError('Unable to enable Quido input notifications')
 
         states = [await self.quido.get_input(n) for n in range(1, info.inputs + 1)]
         # A device snapshot takes precedence over the sequential startup reads.
-        if not self._input_received:
+        if self._last_inputs is None:
             await self._publish_inputs(states)
 
     async def _publish_inputs(self, states):
+        if len(states) != self._input_count:
+            self.get_logger().warning('Ignoring Quido snapshot with unexpected input count')
+            return
+
+        previous = self._last_inputs
+        self._last_inputs = list(states)
+        if previous is None or previous == self._last_inputs:
+            return
+
         self.inputs_pub.publish(ReadIO(channel=list(range(1, len(states) + 1)),
                                        state=[int(state) for state in states]))
-        self._input_received = True
+        for i, publisher in enumerate(self._input_publishers):
+            if states[i] != previous[i]:
+                publisher.publish(Bool(data=states[i]))
 
     async def _write_outputs(self, channels, states):
         for channel, state in zip(channels, states):
@@ -124,6 +143,8 @@ def main(args=None):
     parser = argparse.ArgumentParser(__name__)
     parser.add_argument("--usb", type=str, required=False)
     parser.add_argument("--eth", type=str, required=False)
+    parser.add_argument("--split-inputs", action="store_true",
+                        help="Publish each input on a separate Bool topic")
 
     utils.init_spin_node(args, QuidoNode, parser)
 
