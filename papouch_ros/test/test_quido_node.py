@@ -3,10 +3,20 @@ import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import rclpy
+from rclpy.node import Node
 from std_msgs.msg import Bool
 
 from papouch_ros.quido_node import QuidoNode
 from papouch_ros_idl.srv import WriteIO
+
+
+def mock_input_publishers(publishers):
+    def create(node, msg_type, topic, *args, **kwargs):
+        if topic.startswith('~/input'):
+            return publishers[topic]
+        return Node.create_publisher(node, msg_type, topic, *args, **kwargs)
+
+    return patch.object(QuidoNode, 'create_publisher', autospec=True, side_effect=create)
 
 
 class TestQuidoNode(unittest.TestCase):
@@ -20,9 +30,9 @@ class TestQuidoNode(unittest.TestCase):
             set_change_reporting=AsyncMock(return_value=True),
             set_output=AsyncMock(side_effect=[True, False]),
         )
-        publisher = Mock()
+        publisher = Mock(topic_name='/quido/inputs')
         with patch('papouch_ros.quido_node.QuidoETH', return_value=client), \
-             patch.object(QuidoNode, 'create_publisher', return_value=publisher):
+             mock_input_publishers({'~/inputs': publisher}):
             node = QuidoNode(eth='test')
         try:
             client.set_change_reporting.assert_awaited_once_with(True)
@@ -54,16 +64,16 @@ class TestQuidoNode(unittest.TestCase):
             get_input=AsyncMock(side_effect=[False, True]),
             set_change_reporting=AsyncMock(return_value=True),
         )
-        aggregate, first, second = Mock(), Mock(), Mock()
+        aggregate = Mock(topic_name='/quido/inputs')
+        first = Mock(topic_name='/quido/input_01')
+        second = Mock(topic_name='/quido/input_02')
         with patch('papouch_ros.quido_node.QuidoETH', return_value=client), \
-             patch.object(QuidoNode, 'create_publisher',
-                          side_effect=[aggregate, first, second]) as create:
+             mock_input_publishers({'~/inputs': aggregate, '~/input_01': first,
+                                    '~/input_02': second}):
             node = QuidoNode(eth='test', split_inputs=True)
         self.addCleanup(node.destroy_node)
 
         self.assertEqual(client.get_input.await_args_list, [call(1), call(2)])
-        self.assertEqual([c.args[:2] for c in create.call_args_list[1:]],
-                         [(Bool, '~/input_01'), (Bool, '~/input_02')])
         aggregate.publish.assert_not_called()
         first.publish.assert_not_called()
         second.publish.assert_not_called()

@@ -44,6 +44,7 @@ class QuidoNode(Node):
 
         try:
             self.inputs_pub = self.create_publisher(ReadIO, '~/inputs', 1)
+            self.get_logger().info(f'Publisher started: {self.inputs_pub.topic_name}')
             self._split_inputs = split_inputs
             self._input_publishers = []
             self._last_inputs = None
@@ -75,6 +76,8 @@ class QuidoNode(Node):
                 self.create_publisher(Bool, f'~/input_{n:02d}', 1)
                 for n in range(1, info.inputs + 1)
             ]
+            for publisher in self._input_publishers:
+                self.get_logger().info(f'Publisher started: {publisher.topic_name}')
 
         self.quido.set_input_change_cb(self._publish_inputs)
         if not await self.quido.set_change_reporting(True):
@@ -97,14 +100,17 @@ class QuidoNode(Node):
 
         self.inputs_pub.publish(ReadIO(channel=list(range(1, len(states) + 1)),
                                        state=[int(state) for state in states]))
-        for i, publisher in enumerate(self._input_publishers):
-            if states[i] != previous[i]:
-                publisher.publish(Bool(data=states[i]))
+        for i, state in enumerate(states):
+            if state != previous[i]:
+                self.get_logger().debug(f'Input {i + 1} changed to {int(state)}')
+                if self._split_inputs:
+                    self._input_publishers[i].publish(Bool(data=state))
 
     async def _write_outputs(self, channels, states):
         for channel, state in zip(channels, states):
             if not await self.quido.set_output(channel, state):
                 raise QuidoError(f'Quido rejected output write for channel {channel}')
+            self.get_logger().debug(f'Output {channel} set to {int(bool(state))}')
 
     def destroy_node(self):
         try:
@@ -125,8 +131,7 @@ class QuidoNode(Node):
 
         if self.quido is None:  # dummy mode, only log-print info
             for i, s in zip(req.channel, req.state):
-                self.get_logger().info(f"DUMMY QUIDO {i} -> {s}")
-            self.get_logger().info(f"DUMMY QUIDO ---")
+                self.get_logger().debug(f'Dummy output {i} requested: {s}')
             return response
 
         try:
