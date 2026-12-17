@@ -1,0 +1,4 @@
+# Read all physical input channels.
+---
+bool retval
+ReadIO inputs

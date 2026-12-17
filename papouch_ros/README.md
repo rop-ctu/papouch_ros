@@ -46,6 +46,16 @@ To also publish individual `std_msgs/msg/Bool` topics (`~/input_01`,
 `split_inputs:=true` to `quido.launch.py`. Each individual topic publishes
 only when its input changes and does not replay old changes to late subscribers.
 
+To read all inputs on demand without waiting for a change:
+
+```sh
+ros2 service call /quido/read_inputs papouch_ros_idl/srv/ReadInputs '{}'
+```
+
+The service reads the hardware channel by channel and returns the result in
+`inputs` without publishing a topic message. Check `retval` before using the
+result. It is false in dummy mode or if the read raises a communication error.
+
 Or a launch files can be used (or imported into a complex launch system). 
 
 ``` shell

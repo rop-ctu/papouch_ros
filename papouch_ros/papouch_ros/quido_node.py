@@ -9,7 +9,7 @@ from std_msgs.msg import Bool
 from papouch import QuidoError
 from papouch.quido_async import QuidoETH, QuidoUSB
 from papouch_ros_idl.msg import ReadIO
-from papouch_ros_idl.srv import WriteIO
+from papouch_ros_idl.srv import ReadInputs, WriteIO
 from . import node_utils as utils
 
 DEFAULT_NODE_NAME = "quido"
@@ -55,6 +55,8 @@ class QuidoNode(Node):
                 self._worker.start()
                 self._submit(self._start_inputs())
             self.srv = utils.service_server(self, WriteIO, 'io', self.write_io_cb)
+            self.read_srv = utils.service_server(
+                self, ReadInputs, 'read_inputs', self.read_inputs_cb)
         except BaseException:
             self.destroy_node()
             raise
@@ -67,10 +69,9 @@ class QuidoNode(Node):
         info = await self.quido.get_info()
         if info is None:
             raise QuidoError('Unable to discover Quido input channels')
-        if not info.inputs:
-            return
-
         self._input_count = info.inputs
+        if not self._input_count:
+            return
         if self._split_inputs:
             self._input_publishers = [
                 self.create_publisher(Bool, f'~/input_{n:02d}', 1)
@@ -83,10 +84,18 @@ class QuidoNode(Node):
         if not await self.quido.set_change_reporting(True):
             raise QuidoError('Unable to enable Quido input notifications')
 
-        states = [await self.quido.get_input(n) for n in range(1, info.inputs + 1)]
+        states = await self._read_inputs()
         # A device snapshot takes precedence over the sequential startup reads.
         if self._last_inputs is None:
             await self._publish_inputs(states)
+
+    async def _read_inputs(self):
+        return [await self.quido.get_input(n) for n in range(1, self._input_count + 1)]
+
+    @staticmethod
+    def _input_message(states):
+        return ReadIO(channel=list(range(1, len(states) + 1)),
+                      state=[int(state) for state in states])
 
     async def _publish_inputs(self, states):
         if len(states) != self._input_count:
@@ -98,8 +107,7 @@ class QuidoNode(Node):
         if previous is None or previous == self._last_inputs:
             return
 
-        self.inputs_pub.publish(ReadIO(channel=list(range(1, len(states) + 1)),
-                                       state=[int(state) for state in states]))
+        self.inputs_pub.publish(self._input_message(states))
         for i, state in enumerate(states):
             if state != previous[i]:
                 self.get_logger().debug(f'Input {i + 1} changed to {int(state)}')
@@ -124,6 +132,18 @@ class QuidoNode(Node):
                     self._loop = None
         finally:
             super().destroy_node()
+
+    def read_inputs_cb(self, _request: ReadInputs.Request,
+                       response: ReadInputs.Response) -> ReadInputs.Response:
+        if self.quido is None:
+            return response
+
+        try:
+            response.inputs = self._input_message(self._submit(self._read_inputs()))
+            response.retval = True
+        except QuidoError as e:
+            self.get_logger().error(f'Unable to read Quido inputs: {e}')
+        return response
 
     def write_io_cb(self, req: WriteIO.Request, response: WriteIO.Response
                     ) -> WriteIO.Response:

@@ -6,8 +6,9 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool
 
+from papouch import QuidoError
 from papouch_ros.quido_node import QuidoNode
-from papouch_ros_idl.srv import WriteIO
+from papouch_ros_idl.srv import ReadInputs, WriteIO
 
 
 def mock_input_publishers(publishers):
@@ -46,6 +47,16 @@ class TestQuidoNode(unittest.TestCase):
             message = publisher.publish.call_args.args[0]
             self.assertEqual(list(message.channel), [1, 2])
             self.assertEqual(list(message.state), [1, 0])
+
+            client.get_input.side_effect = [True, True, QuidoError('Timeout')]
+            response = node.read_inputs_cb(ReadInputs.Request(), ReadInputs.Response())
+            self.assertTrue(response.retval)
+            self.assertEqual(list(response.inputs.channel), [1, 2])
+            self.assertEqual(list(response.inputs.state), [1, 1])
+            publisher.publish.assert_called_once()
+            response = node.read_inputs_cb(ReadInputs.Request(), ReadInputs.Response())
+            self.assertFalse(response.retval)
+            self.assertEqual(list(response.inputs.state), [])
 
             request = WriteIO.Request(channel=[1], state=[1])
             self.assertTrue(node.write_io_cb(request, WriteIO.Response()).retval)
