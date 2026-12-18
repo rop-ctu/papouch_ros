@@ -34,6 +34,28 @@ ros2 run papouch_ros quido_node --usb /dev/ttyACM0
 ros2 run papouch_ros quido_node --eth 192.168.100.23
 ```
 
+With USB or Ethernet hardware, the node reads the inputs at startup to set a
+baseline without publishing it. When any input changes, the node publishes a
+full snapshot to `~/inputs` (`/quido/inputs` by default).
+`papouch_ros_idl/msg/ReadIO` pairs 1-based `channel` numbers with `uint8` state
+values (`0` for low, `1` for high). Late subscribers do not receive old changes.
+Without hardware, the node still logs output writes but does not publish inputs.
+
+To also publish individual `std_msgs/msg/Bool` topics (`~/input_01`,
+`~/input_02`, …), pass `--split-inputs` when running the node directly or
+`split_inputs:=true` to `quido.launch.py`. Each individual topic publishes
+only when its input changes and does not replay old changes to late subscribers.
+
+To read all inputs on demand without waiting for a change:
+
+```sh
+ros2 service call /quido/read_inputs papouch_ros_idl/srv/ReadInputs '{}'
+```
+
+The service reads the hardware channel by channel and returns the result in
+`inputs` without publishing a topic message. Check `retval` before using the
+result. It is false in dummy mode or if the read raises a communication error.
+
 Or a launch files can be used (or imported into a complex launch system). 
 
 ``` shell

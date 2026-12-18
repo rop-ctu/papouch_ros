@@ -8,6 +8,7 @@ from .launch_helpers_common import *  # noqa: F401, F403
 
 def quido_node(usb: Optional[str] = None,
                eth: Optional[str] = None,
+               split_inputs: bool = False,
                **kwargs
                ) -> Node:
     return Node(
@@ -15,7 +16,8 @@ def quido_node(usb: Optional[str] = None,
         executable="quido_node",
         arguments=
         (["--usb", usb] if usb not in (None, "") else []) +
-        (["--eth", eth] if eth not in (None, "") else []),
+        (["--eth", eth] if eth not in (None, "") else []) +
+        (["--split-inputs"] if split_inputs else []),
         output="screen",
         **kwargs
     )
